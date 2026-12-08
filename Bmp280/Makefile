@@ -2,7 +2,7 @@
 # Makefile - No BMP280 (TrioLink, Desafio 1)
 # ==============================================================
 # Compila BspSensorBmp280 + SensorBmp280 + SimpleMovingAvg + JsonBmp280 +
-# MqttWrapper + main.c num unico executavel.
+# MqttWrapper + OfflineBuffer + main_no1.c num unico executavel.
 #
 # Estrutura esperada do projeto:
 #   Makefile
@@ -49,7 +49,8 @@ SRCS := main_no1.c \
         SensorBmp280.c \
         SimpleMovingAvg.c \
         JsonBmp280.c \
-        MqttWrapper.c
+        MqttWrapper.c \
+        OfflineBuffer.c
 
 # Gera a lista de .o dentro da pasta build (main.c -> build/main.o, etc)
 OBJS := $(addprefix $(BUILD_DIR)/,$(SRCS:.c=.o))

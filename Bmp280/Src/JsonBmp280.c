@@ -3,7 +3,7 @@
 * @addtogroup JsonBmp280
 * @brief Monta o JSON do topico sensor/bmp/raw a partir de um payload ja
 *        tratado, recebido por parametro.
-* @author Luis EDuardo
+* @author Luis Eduardo
 * @details
 * \n <b>Ferramentas:</b>
 * - Generic.

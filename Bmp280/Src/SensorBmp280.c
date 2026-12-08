@@ -3,7 +3,7 @@
 * @addtogroup SensorBmp280
 * @brief Tratamento dos dados do sensor BMP280: conversao de unidades,
 *        calculo da altitude, ultima leitura e medias moveis.
-* @author Seu Nome
+* @author Luis Eduardo
 * @details
 * \n <b>Ferramentas:</b>
 * - Generic.

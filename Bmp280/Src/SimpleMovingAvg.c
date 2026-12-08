@@ -2,7 +2,7 @@
 * @file SimpleMovingAvg.c
 * @addtogroup SimpleMovingAvg
 * @brief Media movel simples com janela circular de tamanho fixo.
-* @author Seu Nome
+* @author Luis Eduardo
 * @details
 * \n <b>Ferramentas:</b>
 * - Generic.
@@ -17,7 +17,7 @@
 * - Nao e reentrante: se a mesma instancia for usada em interrupcao e no laco
 *   principal, o acesso deve ser protegido pela aplicacao.
 * Changelog
-* @version <b>1.0.0 - 18/09/2026</b> \n Seu Nome \n Primeira versao.
+* @version <b>1.0.0 - 18/09/2026</b> \n Luis Eduardo \n Primeira versao.
 * @copyright https://git.assert.ifpb.edu.br/Assert/Simple-Moving-Avg
 ***************************************/
 
