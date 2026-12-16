@@ -1,8 +1,8 @@
 {
   "broker": {
-    "host": "192.168.10.86",
+    "host": "192.168.10.131",
     "port": 8883,
-    "username": "interfce",
+    "username": "interface",
     "password": "triolink",
     "caFile": "./ca.crt",
     "verifyHostname": false

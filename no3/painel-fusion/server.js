@@ -26,6 +26,27 @@ const toLine = m => {
     .map(v => (v === undefined || v === null ? '' : v)).join('\t');
 };
 
+/* ---------- rasp1 (BMP) e rasp2 (MPU): online só com leitura nova nos últimos 15 s ---------- */
+const OFFLINE_MS = 15000;
+const nodes = { 1: { key: 'bmp', ts: null, seen: 0 }, 2: { key: 'mpu', ts: null, seen: 0 } };
+const setStatus = (n, on) => {
+  const s = { raw: JSON.stringify({ Status: on ? 'ONLINE' : 'OFFLINE' }), at: Date.now() };
+  state.status[n] = s; broadcast({ type: 'status', n, ...s });
+};
+const checkNode = n => {
+  const on = Date.now() - nodes[n].seen < OFFLINE_MS, prev = state.status[n];
+  // avisa o painel quando muda e, sem mudança, a cada 15 s
+  if (!prev || prev.raw.includes('ONLINE') !== on || Date.now() - prev.at >= OFFLINE_MS) setStatus(n, on);
+};
+setInterval(() => Object.keys(nodes).forEach(n => checkNode(Number(n))), 1000);
+// Sinal de vida: o timestamp do sensor mudou e a leitura não veio marcada como stale.
+const trackReadings = m => Object.entries(nodes).forEach(([n, node]) => {
+  const r = m[node.key];
+  if (!r || r.timestamp === undefined) return;
+  if (node.ts !== null && r.timestamp !== node.ts && !r.stale) { node.seen = Date.now(); checkNode(Number(n)); }
+  node.ts = r.timestamp;
+});
+
 /* ---------- WebSocket para o painel ---------- */
 const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
@@ -86,10 +107,14 @@ client.on('message', (topic, payload) => {
     state.lines.push(line); if (state.lines.length > 40) state.lines.shift();
     state.recent.push(m); if (state.recent.length > 120) state.recent.shift();
     broadcast({ type: 'data', msg: m, line, count: state.count });
+    trackReadings(m);
     return;
   }
   const i = STATUS.indexOf(topic);
-  if (i >= 0) {
+  if (i >= 0 && nodes[i + 1]) {
+    // O status ONLINE fica retido no broker, então sozinho não prova que a Rasp está ligada.
+    if (/offline/i.test(raw)) { nodes[i + 1].seen = 0; checkNode(i + 1); }
+  } else if (i >= 0) {
     const s = { raw, at: Date.now() }; state.status[i + 1] = s;
     broadcast({ type: 'status', n: i + 1, raw, at: s.at });
   }
