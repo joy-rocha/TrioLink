@@ -84,6 +84,17 @@ login_start() {
     else echo "Nada iniciado: '$1' ja esta rodando ou o programa nao e do usuario '$(id -un)'."; fi
 }
 
+# grava (ou apaga, se vazio) o arquivo de opcao oculto "$1/.$2.$3" com o valor "$4"
+set_opt() {
+    if [ -n "$4" ]; then printf '%s\n' "$4" > "$1/.$2.$3"; else rm -f "$1/.$2.$3"; fi
+}
+
+# nome so com numeros e pontos (ex.: 192.168.10.5): quase certo que e um argumento
+looks_like_arg() {
+    case "$1" in *[!0-9.]*) return 1 ;; esac
+    return 0
+}
+
 usage() {
     cat <<USO
 triolink-routine: programas que iniciam automaticamente na Raspberry.
@@ -92,9 +103,14 @@ Uso:
   sudo triolink-routine add CAMINHO [NOME]           registra para todo BOOT
   sudo triolink-routine add --login CAMINHO [NOME]   registra para o LOGIN: inicia so
                                                      depois de digitar usuario e senha
-  sudo triolink-routine add --login --wait-network CAMINHO [NOME]
-                                                     igual, mas espera o Wi-Fi conectar (ate 90s)
-                                                     antes de iniciar. Outro tempo: --wait-network=120
+  Opcao --wait-network (vale para boot e login): espera o Wi-Fi conectar antes de
+  iniciar o programa, ate 90s (ou --wait-network=SEGUNDOS). Roda em segundo plano:
+  nao trava o boot nem o login. Se a rede nao subir no limite, inicia mesmo assim.
+  Opcao --args "ARGUMENTOS" (boot e login): argumentos passados ao programa. Aspas
+  funcionam: --args "192.168.10.5 'meu broker' -p 8883"
+  Opcao --restart (vale para boot e login): se o programa terminar (erro ou nao),
+  inicia de novo apos 5s (ou --restart=SEGUNDOS), ate voce dar stop/remove. Util
+  quando o programa precisa de algo que ainda nao esta pronto (ex.: broker MQTT).
   sudo triolink-routine remove NOME                  remove a rotina (boot ou login)
        triolink-routine list                         lista as rotinas e se estao rodando
        triolink-routine start NOME                   inicia agora (boot: sudo; login: sem sudo)
@@ -105,7 +121,9 @@ Uso:
 
 Exemplos:
   sudo triolink-routine add /home/luis/leitura leitura
-  sudo triolink-routine add --login ~/gloriaa/cascata/build/cascata cascata
+  sudo triolink-routine add --wait-network --restart /home/luis/leitura leitura
+  sudo triolink-routine add --args "192.168.10.5" /home/luis/jorge/Bmp280 bmp280
+  sudo triolink-routine add --login --wait-network --restart ~/gloriaa/cascata/build/cascata cascata
 
 O programa precisa ser executavel. Rotina de boot roda com o dono do arquivo e
 loga em /var/log/triolink-routines/NOME.log. Rotina de login roda com quem logou
@@ -118,28 +136,46 @@ USO
 cmd="$1"
 case "$cmd" in
     add)
-        args="$*"
+        cmdline="$*"
         shift
-        login=0; path=""; name=""; wait=""
-        for a in "$@"; do
+        login=0; path=""; name=""; wait=""; restart=""; pargs=""
+        while [ $# -gt 0 ]; do
+            a="$1"; shift
             case "$a" in
                 --login|-l) login=1 ;;
+                --restart) restart=5 ;;
+                --restart=*)
+                    restart="${a#--restart=}"
+                    case "$restart" in ""|*[!0-9]*|0) die "use --restart=SEGUNDOS (numero maior que 0)" ;; esac
+                    ;;
                 --wait-network) wait=90 ;;
                 --wait-network=*)
                     wait="${a#--wait-network=}"
                     case "$wait" in ""|*[!0-9]*|0) die "use --wait-network=SEGUNDOS (numero maior que 0)" ;; esac
                     ;;
+                --args)
+                    [ $# -gt 0 ] || die "--args precisa de um valor. Ex.: --args \"192.168.10.5\""
+                    pargs="$1"; shift
+                    ;;
+                --args=*) pargs="${a#--args=}" ;;
                 *) if [ -z "$path" ]; then path="$a"
                    elif [ -z "$name" ]; then name="$a"
-                   else die "argumentos demais: '$a'"; fi ;;
+                   else die "argumentos demais: '$a'. Para passar argumentos ao programa use --args \"...\""; fi ;;
             esac
         done
-        need_root "$args"
-        [ -z "$wait" ] || [ "$login" = "1" ] || die "--wait-network so vale junto com --login"
+        need_root "$cmdline"
         [ -n "$path" ] || die "informe o caminho. Ex.: sudo triolink-routine add /home/luis/meu_programa"
         case "$path" in
             *"'"*) die "o caminho nao pode conter aspas simples" ;;
         esac
+        # os argumentos sao lidos pelo shell na hora de iniciar (aspas funcionam): confere a sintaxe agora
+        case "$pargs" in
+            *"
+"*) die "--args nao pode ter quebra de linha" ;;
+        esac
+        if [ -n "$pargs" ]; then
+            sh -n -c "exec true $pargs" 2>/dev/null || die "--args invalido (aspas sem fechar?): $pargs"
+        fi
 
         if [ "$login" = "1" ]; then
             case "$path" in
@@ -156,15 +192,16 @@ case "$cmd" in
             esac
             name="${name:-$(basename "$stored")}"
             valid_name "$name" || die "nome invalido '$name' (use letras, numeros, . _ -)"
+            looks_like_arg "$name" && die "o nome '$name' parece um argumento do programa (so numeros e pontos). Para passar argumentos use --args \"$name\""
             mkdir -p "$LOGIN_DIR"
             ln -sfn "$stored" "$LOGIN_DIR/$name"
-            if [ -n "$wait" ]; then
-                echo "$wait" > "$LOGIN_DIR/.$name.wait"
-            else
-                rm -f "$LOGIN_DIR/.$name.wait"
-            fi
+            set_opt "$LOGIN_DIR" "$name" wait "$wait"
+            set_opt "$LOGIN_DIR" "$name" restart "$restart"
+            set_opt "$LOGIN_DIR" "$name" args "$pargs"
             echo "Rotina de login '$name' registrada -> $stored"
+            [ -z "$pargs" ] || echo "Argumentos do programa: $pargs"
             [ -z "$wait" ] || echo "Ela espera a rede conectar (ate ${wait}s) antes de iniciar o programa."
+            [ -z "$restart" ] || echo "Se o programa terminar, ela inicia de novo apos ${restart}s (ate voce parar)."
             echo "Ela inicia quando o dono do programa fizer login (usuario e senha)."
             echo "Para iniciar agora, como esse usuario: triolink-routine start $name"
             [ -r "$LOGIN_SCRIPT" ] || echo "Aviso: '$LOGIN_SCRIPT' nao esta instalado; sem ele a rotina nao dispara no login."
@@ -174,9 +211,16 @@ case "$cmd" in
             [ -x "$target" ] || die "'$target' nao e executavel. Rode: chmod +x $target"
             name="${name:-$(basename "$target")}"
             valid_name "$name" || die "nome invalido '$name' (use letras, numeros, . _ -)"
+            looks_like_arg "$name" && die "o nome '$name' parece um argumento do programa (so numeros e pontos). Para passar argumentos use --args \"$name\""
             mkdir -p "$ROUTINES_DIR"
             ln -sf "$target" "$ROUTINES_DIR/$name"
+            set_opt "$ROUTINES_DIR" "$name" wait "$wait"
+            set_opt "$ROUTINES_DIR" "$name" restart "$restart"
+            set_opt "$ROUTINES_DIR" "$name" args "$pargs"
             echo "Rotina '$name' registrada -> $target"
+            [ -z "$pargs" ] || echo "Argumentos do programa: $pargs"
+            [ -z "$wait" ] || echo "Ela espera a rede conectar (ate ${wait}s) antes de iniciar o programa."
+            [ -z "$restart" ] || echo "Se o programa terminar, ela inicia de novo apos ${restart}s (ate voce parar)."
             echo "Ela sera iniciada em todo boot. Para iniciar agora: sudo triolink-routine start $name"
         fi
         ;;
@@ -186,12 +230,12 @@ case "$cmd" in
         removed=0
         if [ -L "$ROUTINES_DIR/$2" ]; then
             "$INIT" stop "$2" >/dev/null 2>&1
-            rm -f "$ROUTINES_DIR/$2"
+            rm -f "$ROUTINES_DIR/$2" "$ROUTINES_DIR/.$2.wait" "$ROUTINES_DIR/.$2.restart" "$ROUTINES_DIR/.$2.args"
             echo "Rotina de boot '$2' removida."; removed=1
         fi
         if [ -L "$LOGIN_DIR/$2" ]; then
             login_stop "$2" "$(readlink "$LOGIN_DIR/$2")" >/dev/null 2>&1
-            rm -f "$LOGIN_DIR/$2" "$LOGIN_DIR/.$2.wait"
+            rm -f "$LOGIN_DIR/$2" "$LOGIN_DIR/.$2.wait" "$LOGIN_DIR/.$2.restart" "$LOGIN_DIR/.$2.args"
             echo "Rotina de login '$2' removida."; removed=1
         fi
         [ "$removed" = "1" ] || die "rotina '$2' nao encontrada"
@@ -204,7 +248,11 @@ case "$cmd" in
             found=1
             name=$(basename "$link")
             printf '  %-18s -> %s   ' "$name" "$(readlink -f "$link")"
-            "$INIT" status "$name" 2>/dev/null | sed "s/^$name: //"
+            st=$("$INIT" status "$name" 2>/dev/null | sed "s/^$name: //")
+            w=$(cat "$ROUTINES_DIR/.$name.wait" 2>/dev/null)
+            r=$(cat "$ROUTINES_DIR/.$name.restart" 2>/dev/null)
+            g=$(head -n1 "$ROUTINES_DIR/.$name.args" 2>/dev/null)
+            echo "$st${g:+ [args: $g]}${w:+ [espera a rede ate ${w}s]}${r:+ [reinicia se cair, ${r}s]}"
         done
         foundl=0
         for link in "$LOGIN_DIR"/*; do
@@ -216,7 +264,9 @@ case "$cmd" in
             printf '  %-18s -> %s   ' "$name" "$raw"
             st=$(login_status "$name" "$raw")
             w=$(cat "$LOGIN_DIR/.$name.wait" 2>/dev/null)
-            echo "$st${w:+ [espera a rede ate ${w}s]}"
+            r=$(cat "$LOGIN_DIR/.$name.restart" 2>/dev/null)
+            g=$(head -n1 "$LOGIN_DIR/.$name.args" 2>/dev/null)
+            echo "$st${g:+ [args: $g]}${w:+ [espera a rede ate ${w}s]}${r:+ [reinicia se cair, ${r}s]}"
         done
         [ "$found" = "1" ] || [ "$foundl" = "1" ] || echo "Nenhuma rotina registrada."
         ;;
@@ -251,4 +301,10 @@ case "$cmd" in
         usage >&2
         exit 1
         ;;
+esac
+
+# Grava no disco agora: uma queda de energia logo depois de cadastrar ou remover
+# nao pode perder o registro (links e arquivos .wait) por ainda estarem so na memoria.
+case "$cmd" in
+    add|remove) sync ;;
 esac

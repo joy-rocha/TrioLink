@@ -16,6 +16,9 @@
 #  - o programa roda com o usuario que logou, separado do terminal: continua
 #    rodando depois do logout
 #  - a saida fica em ~/.triolink/NOME.log
+#  - opcoes por rotina (arquivos ocultos .NOME.wait, .NOME.restart e .NOME.args):
+#    esperar a rede antes de iniciar, reiniciar o programa se ele terminar e
+#    passar argumentos ao programa
 
 _triolink_login_routines() {
     _tl_dir="${TRIOLINK_LOGIN_DIR:-/etc/triolink/login.d}"
@@ -67,25 +70,37 @@ _triolink_login_routines() {
 
         if command -v setsid >/dev/null 2>&1; then _tl_det=setsid; else _tl_det=nohup; fi
 
-        # espera opcional pela rede: arquivo "login.d/.NOME.wait" com os segundos
+        # opcoes por rotina, em arquivos ocultos ao lado do link:
+        #   login.d/.NOME.wait    segundos de espera pela rede antes de iniciar
+        #   login.d/.NOME.restart segundos para reiniciar o programa se ele terminar
         _tl_wait=0
         if [ -f "$_tl_dir/.$_tl_name.wait" ]; then
             _tl_wait=$(cat "$_tl_dir/.$_tl_name.wait" 2>/dev/null)
             case "$_tl_wait" in ""|*[!0-9]*) _tl_wait=0 ;; esac
         fi
+        _tl_restart=0
+        if [ -f "$_tl_dir/.$_tl_name.restart" ]; then
+            _tl_restart=$(cat "$_tl_dir/.$_tl_name.restart" 2>/dev/null)
+            case "$_tl_restart" in ""|*[!0-9]*) _tl_restart=0 ;; esac
+        fi
+        _tl_args=""
+        [ -f "$_tl_dir/.$_tl_name.args" ] && _tl_args=$(head -n1 "$_tl_dir/.$_tl_name.args" 2>/dev/null)
 
         # o sh grava o proprio pid e vira o programa (exec), entao o pid vale.
         # Se pediram para esperar a rede, a espera acontece aqui dentro, em segundo
         # plano: o login nao trava. Passado o limite, o programa inicia mesmo assim.
+        # Com reinicio, este sh fica como supervisor: roda o programa, e se ele
+        # terminar, espera e roda de novo; ao receber TERM (stop) mata o programa.
         # HUP ignorado so durante o disparo: o processo filho herda isso e nao
         # morre se o terminal fechar logo em seguida (como o nohup faz).
         trap '' HUP
         $_tl_det sh -c '
-echo $$ > "$3"
-if [ "$4" -gt 0 ]; then
-    echo "triolink: aguardando a rede (ate ${4}s)..."
+dir=$1; prog=$2; pidf=$3; wait=$4; rst=$5
+echo $$ > "$pidf"
+if [ "$wait" -gt 0 ]; then
+    echo "triolink: aguardando a rede (ate ${wait}s)..."
     n=0
-    while [ "$n" -lt "$4" ]; do
+    while [ "$n" -lt "$wait" ]; do
         if command -v nmcli >/dev/null 2>&1; then
             case "$(nmcli -t -f STATE general 2>/dev/null)" in
                 connected|"connected (site only)") break ;;
@@ -96,14 +111,28 @@ if [ "$4" -gt 0 ]; then
         sleep 2
         n=$((n + 2))
     done
-    if [ "$n" -lt "$4" ]; then
+    if [ "$n" -lt "$wait" ]; then
         echo "triolink: rede pronta apos ${n}s"
     else
-        echo "triolink: rede nao ficou pronta em ${4}s, iniciando assim mesmo"
+        echo "triolink: rede nao ficou pronta em ${wait}s, iniciando assim mesmo"
     fi
 fi
-cd "$1" && exec "$2"' sh \
-            "${_tl_target%/*}" "$_tl_target" "$_tl_pidf" "$_tl_wait" \
+cd "$dir" || exit 1
+eval "set -- $6"
+if [ "$rst" -gt 0 ]; then
+    trap "kill \$bg 2>/dev/null; exit 0" TERM INT
+    while :; do
+        "$prog" "$@" &
+        bg=$!
+        wait $bg
+        echo "triolink: programa terminou (codigo $?); reiniciando em ${rst}s..."
+        sleep "$rst" &
+        bg=$!
+        wait $bg
+    done
+fi
+exec "$prog" "$@"' sh \
+            "${_tl_target%/*}" "$_tl_target" "$_tl_pidf" "$_tl_wait" "$_tl_restart" "$_tl_args" \
             </dev/null >>"$_tl_logd/$_tl_name.log" 2>&1 &
         trap - HUP
         echo "triolink: rotina '$_tl_name' iniciada (log: $_tl_logd/$_tl_name.log)"
@@ -112,4 +141,4 @@ cd "$1" && exec "$2"' sh \
 
 _triolink_login_routines
 unset -f _triolink_login_routines 2>/dev/null
-unset _tl_dir _tl_me _tl_run _tl_logd _tl_link _tl_name _tl_raw _tl_target _tl_pidf _tl_pid _tl_det _tl_wait
+unset _tl_dir _tl_me _tl_run _tl_logd _tl_link _tl_name _tl_raw _tl_target _tl_pidf _tl_pid _tl_det _tl_wait _tl_restart _tl_args

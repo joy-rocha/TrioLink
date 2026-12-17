@@ -9,6 +9,10 @@
 # script. No boot, cada um e iniciado em segundo plano (sem travar o boot),
 # com a saida gravada em /var/log/triolink-routines/<nome>.log.
 # O programa roda com o usuario dono do arquivo (root se o dono for root).
+# Opcoes por rotina, em arquivos ocultos ao lado do link:
+#   routines.d/.NOME.wait     segundos de espera pela rede antes de iniciar
+#   routines.d/.NOME.restart  segundos para reiniciar o programa se ele terminar
+#   routines.d/.NOME.args     argumentos passados ao programa
 
 ROUTINES_DIR="${ROUTINES_DIR:-/etc/triolink/routines.d}"
 LOG_DIR="${LOG_DIR:-/var/log/triolink-routines}"
@@ -16,6 +20,65 @@ RUN_DIR="${RUN_DIR:-/run/triolink-routines}"
 
 is_running() {
     [ -f "$RUN_DIR/$1.pid" ] && kill -0 "$(cat "$RUN_DIR/$1.pid")" 2>/dev/null
+}
+
+# le um numero de segundos de "routines.d/.NOME.<ext>" (0 se nao existir/invalido)
+opt_seconds() {
+    v=0
+    if [ -f "$ROUTINES_DIR/.$1.$2" ]; then
+        v=$(cat "$ROUTINES_DIR/.$1.$2" 2>/dev/null)
+        case "$v" in ""|*[!0-9]*) v=0 ;; esac
+    fi
+    echo "$v"
+}
+
+# le a primeira linha de "routines.d/.NOME.args" (argumentos do programa; vazio se nao existir)
+opt_args() {
+    [ -f "$ROUTINES_DIR/.$1.args" ] && head -n1 "$ROUTINES_DIR/.$1.args" 2>/dev/null
+    return 0
+}
+
+# Script (para "sh -c") que roda o programa $2 dentro da pasta $1.
+#   $3 = segundos esperando a rede antes de iniciar (0 = nao espera)
+#   $4 = segundos para reiniciar se o programa terminar (0 = nao reinicia)
+#   $5 = argumentos do programa, como texto lido pelo shell (aspas funcionam)
+# Passado o limite da espera pela rede, o programa inicia mesmo assim.
+run_cmd() {
+    if [ "$3" -gt 0 ]; then
+        cat <<WAITEOF
+echo "triolink: aguardando a rede (ate ${3}s)..."
+n=0
+while [ "\$n" -lt $3 ]; do
+    if command -v nmcli >/dev/null 2>&1; then
+        case "\$(nmcli -t -f STATE general 2>/dev/null)" in
+            connected|"connected (site only)") break ;;
+        esac
+    elif ip route show default 2>/dev/null | grep -q .; then
+        break
+    fi
+    sleep 2
+    n=\$((n + 2))
+done
+if [ "\$n" -lt $3 ]; then echo "triolink: rede pronta apos \${n}s"; else echo "triolink: rede nao ficou pronta em ${3}s, iniciando assim mesmo"; fi
+WAITEOF
+    fi
+    echo "cd '$1' || exit 1"
+    if [ "$4" -gt 0 ]; then
+        cat <<RESTARTEOF
+trap 'kill \$bg 2>/dev/null; exit 0' TERM INT
+while :; do
+    '$2' $5 &
+    bg=\$!
+    wait \$bg
+    echo "triolink: programa terminou (codigo \$?); reiniciando em ${4}s..."
+    sleep $4 &
+    bg=\$!
+    wait \$bg
+done
+RESTARTEOF
+    else
+        echo "exec '$2' $5"
+    fi
 }
 
 start_one() {
@@ -37,10 +100,17 @@ start_one() {
     owner=$(stat -c %U "$target" 2>/dev/null)
     dir=$(dirname "$target")
 
+    cmd=$(run_cmd "$dir" "$target" "$(opt_seconds "$name" wait)" "$(opt_seconds "$name" restart)" "$(opt_args "$name")")
+
+    # setsid: o processo vira lider de um grupo proprio; o stop mata o grupo todo
+    # (su + supervisor + programa), mesmo que o su nao repasse o sinal.
+    det=""
+    command -v setsid >/dev/null 2>&1 && det=setsid
+
     if [ -z "$owner" ] || [ "$owner" = "root" ]; then
-        ( cd "$dir" && exec "$target" ) </dev/null >> "$LOG_DIR/$name.log" 2>&1 &
+        $det sh -c "$cmd" </dev/null >> "$LOG_DIR/$name.log" 2>&1 &
     else
-        su -s /bin/sh -c "cd '$dir' && exec '$target'" "$owner" \
+        $det su -s /bin/sh -c "$cmd" "$owner" \
             </dev/null >> "$LOG_DIR/$name.log" 2>&1 &
     fi
     echo $! > "$RUN_DIR/$name.pid"
@@ -50,7 +120,8 @@ start_one() {
 stop_one() {
     name="$1"
     if is_running "$name"; then
-        kill "$(cat "$RUN_DIR/$name.pid")" 2>/dev/null
+        pid=$(cat "$RUN_DIR/$name.pid")
+        kill -s TERM -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null
         echo "triolink-routines: $name parada"
     fi
     rm -f "$RUN_DIR/$name.pid"

@@ -22,18 +22,34 @@ S = "${WORKDIR}"
 # wizard de primeiro boot. O programa precisa ser do usuario que loga.
 # Para mudar ou acrescentar, sobrescreva no local.conf:
 #   TRIOLINK_LOGIN_ROUTINES = "cascata:~/gloriaa/cascata/build/cascata outra:~/outra"
-TRIOLINK_LOGIN_ROUTINES ?= "cascata:~/gloriaa/cascata/build/cascata"
+TRIOLINK_LOGIN_ROUTINES ?= ""
 
 # Nomes (da lista acima) que devem ESPERAR A REDE conectar antes de iniciar. Logo
 # depois do boot o Wi-Fi ainda esta conectando; sem essa espera, programas que
 # usam rede (ex.: MQTT) podem falhar. A espera e em segundo plano, nao trava o
-# login, e passado TRIOLINK_LOGIN_WAIT_SECONDS o programa inicia mesmo assim.
-TRIOLINK_LOGIN_WAIT_NETWORK ?= "cascata"
-TRIOLINK_LOGIN_WAIT_SECONDS ?= "90"
+# login, e passado TRIOLINK_WAIT_SECONDS o programa inicia mesmo assim.
+TRIOLINK_LOGIN_WAIT_NETWORK ?= ""
+
+# Tempo maximo de espera pela rede (vale para as rotinas de login e de boot).
+TRIOLINK_WAIT_SECONDS ?= "90"
+
+# Nomes (da lista de login) que devem REINICIAR o programa se ele terminar, ate
+# alguem mandar parar. Util quando o programa depende de algo que pode demorar
+# (ex.: broker MQTT em outro equipamento apos uma queda de energia geral).
+TRIOLINK_LOGIN_RESTART ?= ""
+
+# Segundos entre o termino do programa e o novo inicio (login e boot).
+TRIOLINK_RESTART_SECONDS ?= "5"
 
 # --- Rotinas de BOOT: iniciam no boot, antes de qualquer login (como root ou dono) ---
 # Mesmo formato. Vazio por padrao.
 TRIOLINK_ROUTINES ?= ""
+
+# Nomes (da lista de boot acima) que devem esperar a rede antes de iniciar.
+TRIOLINK_ROUTINES_WAIT_NETWORK ?= ""
+
+# Nomes (da lista de boot acima) que devem reiniciar o programa se ele terminar.
+TRIOLINK_ROUTINES_RESTART ?= ""
 
 do_install() {
     install -d ${D}${sbindir}
@@ -64,7 +80,20 @@ do_install() {
 
     # rotinas de login que esperam a rede (arquivo oculto login.d/.NOME.wait)
     for name in ${TRIOLINK_LOGIN_WAIT_NETWORK}; do
-        echo "${TRIOLINK_LOGIN_WAIT_SECONDS}" > ${D}${sysconfdir}/triolink/login.d/".$name.wait"
+        echo "${TRIOLINK_WAIT_SECONDS}" > ${D}${sysconfdir}/triolink/login.d/".$name.wait"
+    done
+
+    # rotinas de boot que esperam a rede (arquivo oculto routines.d/.NOME.wait)
+    for name in ${TRIOLINK_ROUTINES_WAIT_NETWORK}; do
+        echo "${TRIOLINK_WAIT_SECONDS}" > ${D}${sysconfdir}/triolink/routines.d/".$name.wait"
+    done
+
+    # rotinas que reiniciam o programa se ele terminar (arquivo oculto .NOME.restart)
+    for name in ${TRIOLINK_LOGIN_RESTART}; do
+        echo "${TRIOLINK_RESTART_SECONDS}" > ${D}${sysconfdir}/triolink/login.d/".$name.restart"
+    done
+    for name in ${TRIOLINK_ROUTINES_RESTART}; do
+        echo "${TRIOLINK_RESTART_SECONDS}" > ${D}${sysconfdir}/triolink/routines.d/".$name.restart"
     done
 
     # lido pelo shell de login (/etc/profile) em todo login

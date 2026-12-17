@@ -3,7 +3,8 @@ DESCRIPTION = "Terminal com logo ASCII persistente, iniciado no tty1 pelo init (
 LICENSE = "CLOSED"
 
 SRC_URI = " \
-    file://triolink-terminal.c \
+    file://TriolinkTerminal.c \
+    file://AssertTypes.h \
     file://bill-triolink.txt \
     file://triolink-session \
 "
@@ -14,7 +15,8 @@ DEPENDS += "ncurses libvterm"
 
 do_compile() {
     ${CC} ${CFLAGS} ${LDFLAGS} \
-        ${S}/triolink-terminal.c \
+        -I${S} \
+        ${S}/TriolinkTerminal.c \
         -o triolink-terminal \
         -lncurses -lvterm -lutil
 }
