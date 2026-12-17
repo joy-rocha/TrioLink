@@ -15,6 +15,11 @@
 *   \n <b>Observacoes:</b>
 *   - O shell roda em um pseudo-terminal (pty). A saida dele e interpretada pelo libvterm e
 *     desenhada no painel da esquerda; o painel da direita mostra a arte ASCII e as mensagens;
+*   - Tamanho minimo de tela para exibir a arte (bill-triolink.txt) inteira, sem cortes: 184 colunas
+*     e 56 linhas (59 linhas se houver 2 mensagens no rodape). O painel da direita e limitado a
+*     metade da tela e precisa de 92 colunas (90 da arte + 2 de borda), por isso 92 x 2 = 184.
+*     Em telas menores a arte e centralizada e cortada igualmente nos quatro lados; abaixo de
+*     dART_MIN_SCREEN_COLS (50 colunas) o painel da direita e ocultado;
 *   - Os textos exibidos na tela estao sem acento de proposito: o console pode estar sem locale UTF-8;
 *   - Tipos definidos pelo sistema ou pelas bibliotecas (size_t, ssize_t, pid_t, WINDOW, VTerm,
 *     attr_t, etc.) foram mantidos, pois as funcoes externas exigem exatamente esses tipos.
@@ -607,9 +612,10 @@ static bool TriolinkTerminal_LineIsBlank(const char *text)
 *          recuo comum a esquerda.
 *   @param Nenhum.
 *   @retval Nenhum.
-*   @details Assim a arte ocupa so o espaco que realmente precisa (o arquivo tem cerca de 80 colunas
-*            e 53 linhas, mas o desenho em si e menor). O resultado fica em art.first, art.last,
-*            art.indent e art.cols.
+*   @details Assim a arte ocupa so o espaco que realmente precisa. No bill-triolink.txt atual a linha
+*            mais larga tem 94 colunas e ha 4 colunas de recuo comum, entao depois de aparado sobram
+*            90 colunas e 52 linhas uteis. O resultado fica em art.first, art.last, art.indent e
+*            art.cols.
 ********************************************************************************************************/
 static void TriolinkTerminal_PrepareArt(void)
 {
@@ -1118,7 +1124,8 @@ static void TriolinkTerminal_RenderShell(void)
 *   @retval Nenhum.
 *   @details O painel da direita tenta caber a arte inteira (mais as bordas), mas nunca passa de
 *            metade da tela, para preservar a largura do shell. Em telas muito estreitas o painel
-*            e ocultado. Se a janela do shell nao puder ser criada, o programa termina.
+*            e ocultado. Por isso a arte so aparece inteira em telas de 184 x 56 ou maiores (ver cabecalho do
+*            arquivo). Se a janela do shell nao puder ser criada, o programa termina.
 ********************************************************************************************************/
 static void TriolinkTerminal_ResizeUi(void)
 {
@@ -1198,7 +1205,10 @@ static void TriolinkTerminal_ResizeUi(void)
         exit(EXIT_FAILURE);
     }
 
-    scrollok(triolinkTerminal.ui.shellWin, true);
+    // Sem rolagem automatica: o libvterm ja controla o scroll e o RenderShell redesenha tudo celula a
+    // celula. Com scrollok ligado, escrever no canto inferior direito (comum no nano) faz o ncurses
+    // rolar a janela 1 linha sozinho e a tela inteira fica deslocada para cima.
+    scrollok(triolinkTerminal.ui.shellWin, false);
     keypad(triolinkTerminal.ui.shellWin, true);
 
     if(artWidth > 0)
@@ -1476,6 +1486,8 @@ static void TriolinkTerminal_PollKeyboard(void)
 /** @brief Verifica se o shell terminou, quando o SIGCHLD foi sinalizado.
 *   @param Nenhum.
 *   @retval true se o shell continua rodando; false se ele terminou.
+*   @details Quando o shell termina, o processo e recolhido (waitpid) e o PID e invalidado, para que
+*            nenhuma outra parte do programa use um PID que o sistema pode reaproveitar.
 ********************************************************************************************************/
 static bool TriolinkTerminal_CheckChild(void)
 {
@@ -1489,6 +1501,7 @@ static bool TriolinkTerminal_CheckChild(void)
 
         if(result == triolinkTerminal.pty.childPid)
         {
+            triolinkTerminal.pty.childPid = dINVALID_PID;
             keepRunning = false;
         }
     }
